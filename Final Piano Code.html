@@ -1,0 +1,616 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Piano Chord Diagram Creator — 3 Column Layout (Fixed)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    html,body,#root{height:100%;margin:0}
+    body, * { font-family: Arial, sans-serif; }
+  </style>
+</head>
+<body class="bg-gray-50">
+  <div id="root"></div>
+
+  <!-- Add Babel presets to ensure JSX transpiles in-browser -->
+  <script type="text/babel" data-presets="env,react">
+    const { useMemo, useRef, useState } = React;
+
+    // ---------- Musical helpers ----------
+    const NAMES_SHARP = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+    const NAMES_FLAT  = ["C","Db","D","Eb","E","F","Gb","G","Ab","A","Bb","B"];
+    const WHITE_PCS = new Set([0,2,4,5,7,9,11]); // C D E F G A B
+    const modulo = (n,m) => ((n % m) + m) % m;
+
+    function midiToNoteName(midi, accidentalStyle='flats') {
+      const names = accidentalStyle === 'flats' ? NAMES_FLAT : NAMES_SHARP;
+      const pc = modulo(midi,12);
+      const name = names[pc];
+      const octave = Math.floor(midi / 12) - 2;
+      return `${name}${octave}`;
+    }
+
+    function pcLabel(pc, accidentalStyle='flats'){
+      const sharp = NAMES_SHARP[pc];
+      const flat  = NAMES_FLAT[pc];
+      return accidentalStyle === 'flats' ? flat : sharp;
+    }
+
+    
+    // Parse "C3", "F#4", "Bb2" -> MIDI number
+    function parseNoteToMidi(str){
+      if(!str) return null;
+      const m = String(str).trim().match(/^([A-Ga-g])([#b]?)(-?\d+)$/);
+      if(!m) return null;
+      const letter = m[1].toUpperCase();
+      const acc = m[2] || '';
+      const oct = parseInt(m[3],10);
+      const root = letter + acc;
+      const pcMap = {
+        C:0, "C#":1, Db:1, D:2, "D#":3, Eb:3, E:4, F:5, "F#":6, Gb:6,
+        G:7, "G#":8, Ab:8, A:9, "A#":10, Bb:10, B:11
+      };
+      const pc = pcMap[root];
+      if(pc===undefined || Number.isNaN(oct)) return null;
+      const midi = (oct+1)*12 + pc;
+      if(midi<0 || midi>127) return null;
+      return midi;
+    }
+function nameToPitchClassSimple(name) {
+      const root = name.replace(/\d/g, "");
+      const pcMap = {
+        C:0, "C#":1, Db:1, D:2, "D#":3, Eb:3, E:4, F:5, "F#":6, Gb:6,
+        G:7, "G#":8, Ab:8, A:9, "A#":10, Bb:10, B:11
+      };
+      return pcMap[root] ?? 0;
+    }
+
+    const QUALITIES = {
+      "maj": [0,4,7],
+      "min": [0,3,7],
+      "dim": [0,3,6],
+      "aug": [0,4,8],
+      "sus2": [0,2,7],
+      "sus4": [0,5,7],
+      "add9": [0,4,7,14],
+      "7": [0,4,7,10],
+      "maj7": [0,4,7,11],
+      "min7": [0,3,7,10],
+    };
+
+    function rotateForInversion(intervals, inversion){
+      const arr = intervals.slice();
+      for(let i=0;i<inversion;i++){
+        const x = arr.shift();
+        arr.push(x+12);
+      }
+      for(let i=1;i<arr.length;i++) if(arr[i] < arr[i-1]) arr[i]+=12;
+      return arr;
+    }
+
+    function useKeyboardLayout({ startMidi, keyCount, whiteKeyW = 46, whiteKeyH = 220, blackKeyW = 28, blackKeyH = 130 }){
+      return useMemo(() => {
+        const keys = [];
+        const whiteXs = {};
+        let whiteIdx = 0;
+
+        // white keys
+        for(let i=0;i<keyCount;i++){
+          const midi = startMidi+i;
+          const pc = modulo(midi,12);
+          const isWhite = WHITE_PCS.has(pc);
+          if(isWhite){
+            const x = whiteIdx*whiteKeyW;
+            whiteXs[midi] = x;
+            keys.push({ midi, isBlack:false, x, y:0, w:whiteKeyW, h:whiteKeyH });
+            whiteIdx++;
+          }
+        }
+        // black keys
+        for(let i=0;i<keyCount;i++){
+          const midi = startMidi+i;
+          const pc = modulo(midi,12);
+          const isBlack = !WHITE_PCS.has(pc);
+          if(isBlack){
+            let prev = midi-1; while(prev>=startMidi && whiteXs[prev]===undefined) prev--;
+            const prevX = whiteXs[prev] ?? 0;
+            const x = prevX + (whiteKeyW - blackKeyW/2);
+            keys.push({ midi, isBlack:true, x, y:0, w:blackKeyW, h:blackKeyH });
+          }
+        }
+
+        const whites = keys.filter(k=>!k.isBlack);
+        const width = whites.length>0 ? Math.max(...whites.map(k=>k.x+k.w)) : keyCount*whiteKeyW;
+        const height = whiteKeyH;
+        keys.sort((a,b)=> Number(a.isBlack)-Number(b.isBlack));
+        return { keys, width, height };
+      }, [startMidi,keyCount,whiteKeyW,whiteKeyH,blackKeyW,blackKeyH]);
+    }
+
+    function nearestMidiForPcInRange(pc, minMidi, maxMidi, target){
+      if(minMidi>maxMidi) return null;
+      const startOct = Math.floor(target/12);
+      const attempts=[];
+      for(let delta=0; delta<12; delta++){
+        attempts.push(startOct+delta, startOct-delta);
+      }
+      let best=null;
+      for(const oct of attempts){
+        const m = oct*12+pc;
+        if(m>=minMidi && m<=maxMidi){
+          const d = Math.abs(m-target);
+          if(!best || d<best.dist) best={m,dist:d};
+        }
+      }
+      if(best) return best.m;
+      let m1 = Math.ceil(minMidi/12)*12+pc; if(m1<minMidi) m1+=12;
+      return (m1<=maxMidi)? m1 : null;
+    }
+
+    function buildChordMidis(rootPc, quality, inversion, minMidi, maxMidi){
+      const base = QUALITIES[quality] ?? QUALITIES["maj"];
+      const ints = rotateForInversion(base, Math.max(0, inversion));
+      const center = Math.floor((minMidi+maxMidi)/2);
+      const rootMidi = nearestMidiForPcInRange((rootPc%12+12)%12, minMidi, maxMidi, center) ?? minMidi;
+      const voices = [];
+      let last = -Infinity;
+      for(const iv of ints){
+        let candidate = Math.floor(rootMidi/12)*12 + ((rootPc + iv)%12+12)%12;
+        while(candidate < last+1) candidate += 12;
+        while(candidate < minMidi) candidate += 12;
+        if(candidate>maxMidi){
+          const shifted = voices.map(v=>v-12).concat(candidate-12);
+          if(shifted.every(v=>v>=minMidi)) return shifted;
+          break;
+        }
+        voices.push(candidate);
+        last = candidate;
+      }
+      return voices.filter(v=>v>=minMidi && v<=maxMidi);
+    }
+
+    function PianoChordPic(){
+      const [title, setTitle] = useState("C Major — Root Position");
+      const [showNoteNames, setShowNoteNames] = useState(true);
+      const [accidentalStyle, setAccidentalStyle] = useState('flats');
+      const [labelSize, setLabelSize] = useState(14);
+      const [fingerSize, setFingerSize] = useState(16);
+      const [circleOffset, setCircleOffset] = useState(30);
+      const [previewScale, setPreviewScale] = useState(0.8);
+      const [theme, setTheme] = useState('light');
+      const [presetRange, setPresetRange] = useState('37');
+      const [startMidi, setStartMidi] = useState(48);
+      const [startingNote, setStartingNote] = useState('C3');
+      const [keyCount, setKeyCount] = useState(37);
+      const [tempKeyCount, setTempKeyCount] = useState(String(37));
+      const [selected, setSelected] = useState({});
+      const [root, setRoot] = useState('C');
+      const [quality, setQuality] = useState('maj');
+      const [inversion, setInversion] = useState(0);
+      const [lightenSelectedBlack, setLightenSelectedBlack] = useState(true);
+
+      // Playback state
+      const [engine, setEngine] = useState('osc'); // 'osc' | 'sf2'
+      const [playDur, setPlayDur] = useState(1.5);
+      const [volumeDb, setVolumeDb] = useState(-6);
+      const [arp, setArp] = useState(false);
+      const [arpMs, setArpMs] = useState(60);
+
+      const audioRef = useRef(null);
+      const sampleCacheRef = useRef(new Map());
+      const SAMPLE_BASE = "https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/acoustic_grand_piano-mp3/";
+      function dbToGain(db){ return Math.pow(10, db/20); }
+      function midiToFreq(m){ return 440 * Math.pow(2, (m-69)/12); }
+      function midiToSfName(m){
+        const names = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+        const pc = ((m%12)+12)%12;
+        const oct = Math.floor(m/12)-1;
+        return (names[pc] + oct).replace("#", "%23") + ".mp3";
+      }
+      async function getSampleBuffer(name){
+        const cache = sampleCacheRef.current;
+        if(cache.has(name)) return cache.get(name);
+        try{
+          const resp = await fetch(SAMPLE_BASE + name, { mode: "cors" });
+          if(!resp.ok) throw new Error("fetch failed");
+          const arr = await resp.arrayBuffer();
+          const ctx = audioRef.current || (audioRef.current = new (window.AudioContext || window.webkitAudioContext)());
+          const buf = await ctx.decodeAudioData(arr.slice(0));
+          cache.set(name, buf);
+          return buf;
+        }catch(e){
+          return null;
+        }
+      }
+      async function playNote(m, when=0, dur=1.5){
+        const ctx = audioRef.current || (audioRef.current = new (window.AudioContext || window.webkitAudioContext)());
+        const t0 = ctx.currentTime + when;
+        const t1 = t0 + Math.max(0.1, dur);
+        const vol = dbToGain(volumeDb);
+        if(engine === 'sf2'){
+          const name = midiToSfName(m);
+          const buf = await getSampleBuffer(name);
+          if(buf){
+            const src = ctx.createBufferSource();
+            src.buffer = buf;
+            const g = ctx.createGain();
+            g.gain.value = vol;
+            src.connect(g).connect(ctx.destination);
+            src.start(t0);
+            src.stop(t1);
+            return;
+          }
+        }
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = midiToFreq(m);
+        g.gain.setValueAtTime(0, t0);
+        g.gain.linearRampToValueAtTime(vol, t0+0.01);
+        g.gain.exponentialRampToValueAtTime(Math.max(1e-4, vol*0.001), t1);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t1+0.02);
+      }
+      async function playSelected(){
+        const notes = Object.keys(selected).map(Number).sort((a,b)=>a-b);
+        if(notes.length===0) return;
+        let idx=0;
+        for(const m of notes){
+          const delay = arp ? (idx*arpMs/1000) : 0;
+          await playNote(m, delay, playDur);
+          idx++;
+        }
+      }
+
+      const midiRef = useRef({ access:null, out:null });
+      async function enableMIDI(){
+        if(!navigator.requestMIDIAccess){ alert("WebMIDI not supported in this browser."); return; }
+        const access = await navigator.requestMIDIAccess();
+        const outs = Array.from(access.outputs.values());
+        if(outs.length===0){ alert("No MIDI outputs found."); return; }
+        midiRef.current = { access, out: outs[0] };
+        alert("MIDI enabled. Output: " + outs[0].name);
+      }
+      function midiNoteOn(out, ch, m, vel){ out.send([0x90 + (ch&0x0f), m&0x7f, vel&0x7f]); }
+      function midiNoteOff(out, ch, m){ out.send([0x80 + (ch&0x0f), m&0x7f, 0]); }
+      function playSelectedMIDI(){
+        const out = midiRef.current.out;
+        if(!out){ alert("Enable MIDI first."); return; }
+        const notes = Object.keys(selected).map(Number);
+        if(notes.length===0) return;
+        const vel = 96;
+        const durMs = Math.floor(playDur*1000);
+        let idx=0;
+        for(const m of notes){
+          const delay = arp ? (idx*arpMs) : 0;
+          setTimeout(()=> midiNoteOn(out, 0, m, vel), delay);
+          setTimeout(()=> midiNoteOff(out, 0, m), delay + durMs);
+          idx++;
+        }
+      }
+
+      const layout = useKeyboardLayout({ startMidi, keyCount });
+      const minMidi = startMidi;
+      const maxMidi = startMidi + keyCount - 1;
+
+      function toggleKey(m){
+        setSelected(prev => {
+          const n = { ...prev };
+          if(n[m]) delete n[m]; else n[m] = {};
+          return n;
+        });
+      }
+      function setFinger(m, hand, value){
+        setSelected(prev => ({ ...prev, [m]: { ...(prev[m]||{}), [hand==='L'?'fingerL':'fingerR']: value } }));
+      }
+      const selectedList = React.useMemo(()=> Object.keys(selected).map(Number).sort((a,b)=>a-b), [selected]);
+
+      function applyChordPreset(){
+        const pc = nameToPitchClassSimple(root) ?? 0;
+        const midis = buildChordMidis(pc, quality, inversion, minMidi, maxMidi);
+        const next = {};
+        for(const m of midis) next[m] = {};
+        setSelected(next);
+        setTitle(`${root} ${quality}${inversion?` — ${inversion} inv.`:''}`.replace('maj ','').replace('min ','m '));
+      }
+
+      const PNG_SCALE = 4;
+      const PREVIEW_CROP = 170;
+      const svgWidth = layout.width + 40;
+      const fullSvgHeight = layout.height + 250;
+      const svgHeight = fullSvgHeight - PREVIEW_CROP;
+
+      function downloadSVG(){
+        const svg = document.getElementById('chord-svg'); if(!svg) return;
+        const clone = svg.cloneNode(true);
+        const bg = clone.querySelector('[data-export-bg="panel"]');
+        if (bg) bg.setAttribute('fill', 'none');
+        clone.setAttribute('width', svgWidth);
+        clone.setAttribute('height', fullSvgHeight);
+        clone.setAttribute('viewBox', `0 0 ${svgWidth} ${fullSvgHeight}`);
+        const serializer = new XMLSerializer();
+        const src = serializer.serializeToString(clone);
+        const blob = new Blob([src], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = `${title || 'piano-chord'}.svg`; a.click();
+        URL.revokeObjectURL(url);
+      }
+      async function downloadPNG(){
+        const svg = document.getElementById('chord-svg'); if(!svg) return;
+        const clone = svg.cloneNode(true);
+        const bg = clone.querySelector('[data-export-bg="panel"]');
+        if (bg) bg.setAttribute('fill', 'none');
+        clone.setAttribute('width', svgWidth);
+        clone.setAttribute('height', fullSvgHeight);
+        clone.setAttribute('viewBox', `0 0 ${svgWidth} ${fullSvgHeight}`);
+        const serializer = new XMLSerializer();
+        const src = serializer.serializeToString(clone);
+        const url = URL.createObjectURL(new Blob([src], { type:'image/svg+xml;charset=utf-8'}));
+        const img = new Image();
+        await new Promise(res=>{ img.onload=()=>res(); img.src=url; });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.floor(img.width * PNG_SCALE);
+        canvas.height = Math.floor(img.height * PNG_SCALE);
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.setTransform(PNG_SCALE, 0, 0, PNG_SCALE, 0, 0);
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        ctx.drawImage(img, 0, 0);
+        URL.revokeObjectURL(url);
+        canvas.toBlob((blob)=>{ if(!blob) return; const a=document.createElement('a'); const u=URL.createObjectURL(blob); a.href=u; a.download=`${title||'piano-chord'}.png`; a.click(); URL.revokeObjectURL(u); }, 'image/png');
+      }
+
+      const colors = { panel: '#f9fafb' };
+
+      return (
+        <div className="min-h-screen" style={{paddingLeft: 30, paddingRight: 30}}>
+          <header className="flex flex-wrap items-end justify-between gap-4 py-6">
+            <div>
+              <h1 className="text-3xl font-bold">Piano Chord Diagram Creator</h1>
+              <p className="text-sm opacity-70">Click keys to toggle notes. Edit fingerings. Export as SVG/PNG.</p>
+            </div>
+            <div className="flex gap-2">
+              <button onClick={downloadSVG} className="px-3 py-2 rounded-2xl shadow border">Download SVG</button>
+              <button onClick={downloadPNG} className="px-3 py-2 rounded-2xl shadow border">Download PNG</button>
+            </div>
+          </header>
+
+          <div className="w-full" style={{display:'flex', gap: 30, alignItems:'flex-start'}}>
+            {/* Left Column */}
+            <div className="flex flex-col gap-3 w-full sm:w-[260px] md:w-[280px] lg:w-[300px] xl:w-[340px] p-[4px] min-w-0">
+              <div className="p-4 rounded-2xl shadow" style={{background: colors.panel}}>
+                <label className="block text-xs font-medium opacity-70">Title</label>
+                <input className="mt-1 w-full rounded-xl border px-3 py-2 bg-white" value={title} onChange={e=>setTitle(e.target.value)} placeholder="Chord title"/>
+              </div>
+
+              <div className="p-4 rounded-2xl shadow space-y-4" style={{background: colors.panel}}>
+                <div className="flex items-center justify-between gap-4">
+                  <label className="text-sm">Theme</label>
+                  <select value={theme} onChange={e=>setTheme(e.target.value)} className="rounded-xl border px-2 py-1 bg-white">
+                    <option value="light">Light</option>
+                    <option value="dark">Dark</option>
+                  </select>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <label className="text-sm">Show note names</label>
+                  <input type="checkbox" checked={showNoteNames} onChange={e=>setShowNoteNames(e.target.checked)}/>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <label className="text-sm">Accidental style</label>
+                  <select value={accidentalStyle} onChange={e=>setAccidentalStyle(e.target.value)} className="rounded-xl border px-2 py-1 bg-white">
+                    <option value="flats">Flats (♭)</option>
+                    <option value="sharps">Sharps (♯)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium opacity-70">Label text size: {labelSize}px</label>
+                  <input type="range" min={10} max={28} value={labelSize} onChange={e=>setLabelSize(Number(e.target.value))} className="w-full"/>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium opacity-70">Finger circle size: {fingerSize}px</label>
+                  <input type="range" min={10} max={34} value={fingerSize} onChange={e=>setFingerSize(Number(e.target.value))} className="w-full"/>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium opacity-70">Circle center offset: {circleOffset}px</label>
+                  <input type="range" min={0} max={200} value={circleOffset} onChange={e=>setCircleOffset(Number(e.target.value))} className="w-full"/>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl shadow" style={{background: colors.panel}}>
+                <h3 className="font-semibold mb-2">Selected notes</h3>
+                {selectedList.length===0 && (<p className="text-sm opacity-70">No notes selected. Click a key.</p>)}
+                <div className="space-y-2 max-h-64 overflow-auto pr-1">
+                  {selectedList.map(m=> (
+                    <div key={m} className="grid grid-cols-12 items-center gap-1.5 bg-white rounded-xl border px-3 py-2">
+                      <div className="col-span-4 text-sm font-mono">{midiToNoteName(m, accidentalStyle)}</div>
+                      <div className="col-span-8 -ml-10 flex flex-row items-center gap-1.5">
+                        <input className="rounded-xl border px-2 py-1 text-sm w-[50px] ml-[14px]" placeholder="LH" value={selected[m]?.fingerL ?? ''} onChange={e=>setFinger(m,'L', e.target.value)} />
+                        <input className="rounded-xl border px-2 py-1 text-sm w-[50px] ml-[14px]" placeholder="RH" value={selected[m]?.fingerR ?? ''} onChange={e=>setFinger(m,'R', e.target.value)} />
+                        <button onClick={()=>toggleKey(m)} aria-label="Remove" title="Remove" className="border rounded-full w-7 h-7 flex items-center justify-center leading-none text-sm select-none ml-[14px]">×</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Middle Column */}
+            <div className="flex-1 flex flex-col gap-3 p-[4px] min-w-0">
+              <div className="p-3 rounded-2xl border shadow-sm bg-white">
+                <div className="flex items-center gap-3 mb-2">
+                  <label className="text-xs opacity-70">Preview scale: {(previewScale*100).toFixed(0)}%</label>
+                  <input type="range" min={50} max={100} step={1} value={Math.round(previewScale*100)} onChange={e=>setPreviewScale(Number(e.target.value)/100)} />
+                </div>
+                <div style={{width: "100%", height: (svgHeight*previewScale)+'px', overflowX:"auto", overflowY:"visible", position:"relative"}}>
+                  <div style={{transform:`scale(${previewScale})`, transformOrigin:"top left", width: svgWidth+'px', height: svgHeight+'px'}}>
+                    <svg id="chord-svg" xmlns="http://www.w3.org/2000/svg" width={svgWidth} height={svgHeight}>
+                  <text x={(svgWidth)/2} y={28} textAnchor="middle" fontFamily="Arial, sans-serif" fontWeight={600} fontSize={20} fill="#111827">{title}</text>
+                  <g transform={`translate(${20}, ${46})`}>
+                    <rect data-export-bg="panel" x={-10} y={-10} width={layout.width+20} height={layout.height+20} fill="#ffffff" rx={12} />
+                    {layout.keys.filter(k=>!k.isBlack).map(k=> {
+                      const pc = modulo(k.midi, 12);
+                      return (
+                        <g key={k.midi} onClick={()=>toggleKey(k.midi)} cursor="pointer">
+                          <rect x={k.x} y={k.y} width={k.w} height={k.h} fill="#ffffff" stroke="#222222" />
+                          {selected[k.midi] && (
+                            <rect x={k.x+2} y={k.y+2} width={k.w-4} height={k.h-4} fill="#EAEAEA" stroke="#99a"/>
+                          )}
+                          {showNoteNames && (
+                            <text x={k.x + k.w/2} y={k.h - 50} textAnchor="middle" fontSize={labelSize} fontFamily="Arial, sans-serif" fill="#111827">
+                              {pcLabel(pc, accidentalStyle)}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                    {layout.keys.filter(k=>k.isBlack).map(k=> {
+                      const pc = modulo(k.midi, 12);
+                      return (
+                        <g key={k.midi} onClick={()=>toggleKey(k.midi)} cursor="pointer">
+                          <rect x={k.x} y={k.y} width={k.w} height={k.h} fill="#111111" stroke="#222222" />
+                          {selected[k.midi] && (
+                            <rect x={k.x+2} y={k.y+2} width={k.w-4} height={k.h-4} fill="#2b2b2b" stroke="#99a"/>
+                          )}
+                          {showNoteNames && (
+                            <text x={k.x + k.w/2} y={k.h - 50} textAnchor="middle" fontSize={labelSize} fontFamily="Arial, sans-serif" fill="#f8fafc">
+                              {pcLabel(pc, accidentalStyle)}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                    {layout.keys.filter(k=>selected[k.midi]).map(k=>{
+                      const cx = k.x + k.w/2;
+                      const s = fingerSize;
+                      const cy = k.h - circleOffset;
+                      const item = selected[k.midi];
+                      return (
+                        <g key={`marker-${k.midi}`}>
+                          {item && item.fingerR && (
+                            <g>
+                              <circle cx={cx} cy={cy} r={s} fill="#6ee7b7" stroke="#222222" />
+                              <text x={cx} y={cy+5} textAnchor="middle" fontFamily="Arial, sans-serif" fontSize={labelSize} fontWeight={700} fill="#111111">{String(item.fingerR).slice(0,3)}</text>
+                            </g>
+                          )}
+                          {item && item.fingerL && (
+                            <g>
+                              <circle cx={cx} cy={cy} r={s} fill="#fde68a" stroke="#222222" />
+                              <text x={cx} y={cy+5} textAnchor="middle" fontFamily="Arial, sans-serif" fontSize={labelSize} fontWeight={700} fill="#111111">{String(item.fingerL).slice(0,3)}</text>
+                            </g>
+                          )}
+                        </g>
+                      );
+                    })}
+                  </g>
+                </svg>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl shadow space-y-3" style={{background: '#f9fafb'}}>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-sm">Keyboard size</label>
+                  <select value={presetRange} onChange={e=>applyRangePreset(e.target.value)} className="rounded-xl border px-2 py-1 bg-white">
+                    <option value="custom">Custom</option>
+                    <option value="37">37 keys (C3–C6)</option>
+                    <option value="61">61 keys (C2–C7)</option>
+                    <option value="76">76 keys (E1–G7)</option>
+                    <option value="88">88 keys (A0–C8)</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs opacity-70">Starting Note</label>
+                    <input type="text" className="w-full rounded-xl border px-2 py-1 bg-white" placeholder="Ex: C3" value={startingNote} onChange={e=>{ const v=e.target.value; setStartingNote(v); const mm=parseNoteToMidi(v); if(mm!==null){ setStartMidi(mm); } setPresetRange('custom'); }} />
+                  </div>
+                  <div>
+                    <label className="block text-xs opacity-70">Key count</label>
+<input type="number" className="w-full rounded-xl border px-2 py-1 bg-white" value={tempKeyCount} onChange={e=>setTempKeyCount(e.target.value)} onBlur={e=>{   const raw = parseInt(e.target.value,10);   const n = isNaN(raw) ? keyCount : Math.max(12, Math.min(88, raw));   setKeyCount(n);   setTempKeyCount(String(n));   setPresetRange('custom'); }} />
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl shadow space-y-3" style={{background: '#f9fafb'}}>
+                <h3 className="font-semibold">Chord Presets</h3>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-xs opacity-70">Root</label>
+                    <select className="w-full rounded-xl border px-2 py-1 bg-white" value={root} onChange={e=>setRoot(e.target.value)}>
+                      {NAMES_SHARP.map(n=> <option key={n} value={n}>{n}</option>)}
+                      <option value="Db">Db</option><option value="Eb">Eb</option><option value="Gb">Gb</option><option value="Ab">Ab</option><option value="Bb">Bb</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs opacity-70">Quality</label>
+                    <select className="w-full rounded-xl border px-2 py-1 bg-white" value={quality} onChange={e=>setQuality(e.target.value)}>
+                      {Object.keys(QUALITIES).map(q=> <option key={q} value={q}>{q}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs opacity-70">Inversion</label>
+                    <select className="w-full rounded-xl border px-2 py-1 bg-white" value={inversion} onChange={e=>setInversion(Number(e.target.value))}>
+                      <option value={0}>Root</option>
+                      <option value={1}>1st</option>
+                      <option value={2}>2nd</option>
+                      <option value={3}>3rd</option>
+                    </select>
+                  </div>
+                </div>
+                <button onClick={applyChordPreset} className="mt-2 w-full px-3 py-2 rounded-xl border shadow">Apply chord</button>
+              </div>
+            </div>
+
+            {/* Right Column */}
+            <div className="flex flex-col gap-3 w-full sm:w-[260px] md:w-[280px] lg:w-[300px] xl:w-[340px] p-[4px] min-w-0">
+              <div className="p-4 rounded-2xl shadow space-y-4" style={{background: '#f9fafb'}}>
+                <h3 className="font-semibold">Playback Engine</h3>
+                <div className="flex items-center justify-between gap-4">
+                  <label className="text-sm">Engine</label>
+                  <select value={engine} onChange={e=>setEngine(e.target.value)} className="rounded-xl border px-2 py-1 bg-white">
+                    <option value="osc">Oscillator (always works)</option>
+                    <option value="sf2">Piano samples (beta)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium opacity-70">Duration: {playDur.toFixed(1)}s</label>
+                  <input type="range" min={0.3} max={3.0} step={0.1} value={playDur} onChange={e=>setPlayDur(Number(e.target.value))} className="w-full"/>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium opacity-70">Volume: {volumeDb} dB</label>
+                  <input type="range" min={-30} max={0} step={1} value={volumeDb} onChange={e=>setVolumeDb(Number(e.target.value))} className="w-full"/>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <label className="text-sm">Arpeggiate</label>
+                  <input type="checkbox" checked={arp} onChange={e=>setArp(e.target.checked)}/>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium opacity-70">Arp spread: {arpMs} ms</label>
+                  <input type="range" min={0} max={400} step={10} value={arpMs} onChange={e=>setArpMs(Number(e.target.value))} className="w-full"/>
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button onClick={playSelected} className="px-3 py-2 rounded-2xl shadow border">Play chord</button>
+                  <button onClick={enableMIDI} className="px-3 py-2 rounded-2xl shadow border">Enable MIDI</button>
+                  <button onClick={playSelectedMIDI} className="px-3 py-2 rounded-2xl shadow border">Play via MIDI</button>
+                </div>
+                <div className="text-xs opacity-70">
+                  Tip: Use <em>Play chord</em> for built-in sound. <em>Enable MIDI</em> lets you send to a connected synth in Chrome/Edge.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<PianoChordPic />);
+  </script>
+</body>
+</html>

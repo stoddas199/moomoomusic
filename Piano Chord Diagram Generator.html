@@ -1,0 +1,826 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Piano Chord Diagram Generator</title>
+  <style>
+    :root{
+      --bg:#f7f7f9;
+      --panel:#ffffff;
+      --text:#111827;
+      --border:#d1d5db;
+    }
+    *{ box-sizing: border-box; }
+    html,body{ height:100%; margin:0; font-family: Arial, sans-serif; color:var(--text); background:var(--bg); }
+    .wrap{ max-width: 2200px; margin: 0 auto; padding: 16px; }
+    .row{ display:grid; grid-template-columns: 350px minmax(900px, 1fr) 350px; column-gap:8px; align-items:start; }
+    .col{ background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:12px; }
+    .left{ width:350px; }
+    .center{ min-width: 420px; }
+    .right{ width:350px; }
+    h1{ font-size: 24px; margin: 8px 0 4px; }
+    h1 a{ color: inherit; text-decoration: none; display:inline-block; transition: opacity .15s ease; }
+    h1 a:hover{ opacity:.75; }
+    h3{ font-size: 16px; margin: 0 0 8px; font-weight: 700; }
+    .small{ opacity: .7; font-size: 12px; }
+    label{ font-size: 12px; opacity: .85; display:block; margin-bottom: 6px; }
+    input[type="text"], input[type="number"], select{ width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:12px; background:#fff; }
+    input[type="range"]{ width:100%; }
+    button{ padding:8px 12px; border-radius:12px; border:1px solid var(--border); background:#fff; cursor:pointer; }
+    .toolbar{ display:flex; gap:8px; flex-wrap: wrap; }
+    .previewBox{ overflow:auto; border:1px dashed var(--border); border-radius:12px; padding:8px; background:#fff; }
+    .stack{ display:grid; gap:12px; }
+    .row2{ display:flex; align-items:center; gap:8px; }
+    .grid2{ display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+    .grid3{ display:grid; grid-template-columns: 1fr 1fr 1fr; gap:10px; }
+    .section{ background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:12px; }
+    .selList{ display:grid; gap:8px; max-height: 55vh; overflow:auto; }
+    .selRow{ display:grid; grid-template-columns: 1fr auto auto auto; gap:6px; align-items:center; background:#fff; border:1px solid var(--border); border-radius:12px; padding:8px; }
+    .pill{ font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; font-size: 12px; padding:2px 8px; border-radius:999px; border:1px solid var(--border); background:#f8fafc; }
+    .mini{ width:56px; padding:6px 8px; border:1px solid var(--border); border-radius:10px; }
+    .xbtn{ width:28px; height:28px; display:flex; align-items:center; justify-content:center; border-radius:999px; border:1px solid var(--border); background:#fff; }
+  
+@media (max-width: 1400px){
+  .row{
+    grid-template-columns: 1fr;
+    column-gap: 0;
+    row-gap: 24px;
+  }
+  .left, .center, .right{
+    width: auto;
+  }
+}
+
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="row" style="justify-content: space-between;">
+      <div>
+        <h1><a href="#" onclick="window.location.reload(); return false;">Piano Chord Diagram Generator</a></h1>
+        <div class="small">Click keys to toggle notes. Edit LH/RH fingerings. Export as SVG/PNG.</div>
+      </div>
+      <div class="toolbar">
+        <button id="btn-svg">Download SVG</button>
+        <button id="btn-png">Download PNG</button>
+      </div>
+    </header>
+
+    <div class="row" style="margin-top:12px;">
+      <!-- LEFT COLUMN: Title, Labels & Markers -->
+      <div class="col left">
+        <div class="stack">
+          <div class="section">
+            <h3>Title</h3>
+            <input id="title" type="text" value="C Major — Root Position"/>
+            <label style="margin-top:10px;">Title font size: <span id="titleSizeVal">20</span>px</label>
+            <input id="titleSize" type="range" min="12" max="64" value="20"/>
+          </div>
+
+          <div class="section">
+            <h3>Labels & Markers</h3>
+            <div class="grid2">
+              <div>
+                <label>Show note names</label>
+                <select id="showNames">
+                  <option value="1">Yes</option>
+                  <option value="0">No</option>
+                </select>
+              </div>
+              <div>
+                <label>Accidental style</label>
+                <select id="accStyle">
+                  <option value="flats">Flats (♭)</option>
+                  <option value="sharps">Sharps (♯)</option>
+                </select>
+              </div>
+            </div>
+            <label style="margin-top:10px;">Label text size: <span id="labelSizeVal">14</span>px</label>
+            <input id="labelSize" type="range" min="10" max="28" value="14"/>
+            <label style="margin-top:10px;">Marker size: <span id="markerSizeVal">16</span>px</label>
+            <input id="markerSize" type="range" min="10" max="34" value="16"/>
+            <label style="margin-top:10px;">Marker vertical offset: <span id="offsetVal">30</span>px</label>
+            <input id="offset" type="range" min="0" max="200" value="30"/>
+          </div>
+        </div>
+      </div>
+
+      <!-- CENTER COLUMN: Preview, Keyboard Size, Chord Presets -->
+      <div class="col center">
+        <div class="section" style="margin-bottom:12px;">
+          <div class="row2">
+            <label>Preview scale: <span id="scaleVal">80</span>%</label>
+            <input id="scale" type="range" min="50" max="100" value="80"/>
+          </div>
+          <div class="previewBox" style="margin-top:8px;">
+            <div id="canvasShell" style="transform-origin: top left;"></div>
+          </div>
+        </div>
+
+        <div class="section" style="margin-bottom:12px;">
+          <h3>Keyboard Size</h3>
+          <div class="grid3">
+            <div>
+              <label>Preset</label>
+              <select id="rangePreset">
+                <option value="custom">Custom</option>
+                <option value="37">37 keys (C3–C6)</option>
+                <option value="61">61 keys (C2–C7)</option>
+                <option value="76">76 keys (E1–G7)</option>
+                <option value="88">88 keys (A0–C8)</option>
+              </select>
+            </div>
+            <div>
+              <label>Starting note</label>
+              <input id="startNote" type="text" value="C3" />
+            </div>
+            <div>
+              <label>Key count</label>
+              <input id="keyCount" type="number" min="12" max="88" value="37" />
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <h3>Chord Presets</h3>
+          <div class="grid3">
+            <div>
+              <label>Root</label>
+              <select id="root">
+                <option>C</option><option>C#</option><option>Db</option><option>D</option><option>D#</option><option>Eb</option>
+                <option>E</option><option>F</option><option>F#</option><option>Gb</option><option>G</option><option>G#</option><option>Ab</option>
+                <option>A</option><option>A#</option><option>Bb</option><option>B</option>
+              </select>
+            </div>
+            <div>
+              <label>Quality</label>
+              <select id="quality"></select>
+            </div>
+            <div>
+              <label>Inversion</label>
+              <select id="inversion">
+                <option value="0">Root</option>
+                <option value="1">1st</option>
+                <option value="2">2nd</option>
+                <option value="3">3rd</option>
+              </select>
+            </div>
+          </div>
+          <div class="row2" style="margin-top:10px; justify-content:flex-end;">
+            <button id="applyChord">Apply chord</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT COLUMN: Playback Engine (top) + Selected Notes (below) -->
+      <div class="col right">
+        <div class="stack">
+          <div class="section">
+            <h3>Playback Engine</h3>
+            <div class="grid2">
+              <div>
+                <label>Engine</label>
+                <select id="engine">
+                  <option value="osc">Oscillator (always works)</option>
+                  <option value="sf2">Piano samples (beta)</option>
+                </select>
+              </div>
+              <div>
+                <label>Duration: <span id="durVal">1.5</span>s</label>
+                <input id="dur" type="range" min="0.3" max="3.0" step="0.1" value="1.5"/>
+              </div>
+            </div>
+            <label style="margin-top:10px;">Volume: <span id="volVal">-6</span> dB</label>
+            <input id="vol" type="range" min="-30" max="0" step="1" value="-6"/>
+            <div class="grid2" style="margin-top:10px;">
+              <div class="row2">
+                <label style="margin:0;">Arpeggiate</label>
+                <select id="arp">
+                  <option value="0">No</option>
+                  <option value="1">Yes</option>
+                </select>
+              </div>
+              <div>
+                <label>Arp spread: <span id="arpVal">60</span> ms</label>
+                <input id="arpMs" type="range" min="0" max="400" step="10" value="60"/>
+              </div>
+            </div>
+            <div class="row2" style="margin-top:10px; flex-wrap:wrap; gap:8px;">
+              <button id="playChord">Play chord</button>
+            </div>
+            <div class="small" style="margin-top:8px;">
+              Tip: Oscillator works everywhere. Piano samples require network access and may be blocked by some browsers.
+            </div>
+          </div>
+
+          <div class="section">
+            <h3>Selected Notes</h3>
+            <div id="selList" class="selList small">None selected.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ---------- Helpers & musical theory ----------
+    const NAMES_SHARP = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+    const NAMES_FLAT  = ["C","Db","D","Eb","E","F","Gb","G","Ab","A","Bb","B"];
+    const WHITE_PCS = new Set([0,2,4,5,7,9,11]);
+    const QUALITIES = {
+      "maj": [0,4,7],
+      "min": [0,3,7],
+      "dim": [0,3,6],
+      "aug": [0,4,8],
+      "sus2": [0,2,7],
+      "sus4": [0,5,7],
+      "add9": [0,4,7,14],
+      "7": [0,4,7,10],
+      "maj7": [0,4,7,11],
+      "min7": [0,3,7,10]
+    };
+    const QUALITY_SELECT = document.getElementById("quality");
+    for(const q of Object.keys(QUALITIES)){ const opt=document.createElement("option"); opt.value=q; opt.textContent=q; QUALITY_SELECT.appendChild(opt); }
+    QUALITY_SELECT.value = "maj";
+
+    function modulo(n,m){ return ((n % m) + m) % m; }
+    function pcLabel(pc, style){ return style==="flats" ? NAMES_FLAT[pc] : NAMES_SHARP[pc]; }
+    function midiToNoteName(m, style){ const pc = modulo(m,12), names = style==="flats"?NAMES_FLAT:NAMES_SHARP; const oct=Math.floor(m/12)-2; return names[pc]+oct; }
+
+    function parseNoteToMidi(str){
+      if(!str) return null;
+      const m = String(str).trim().match(/^([A-Ga-g])([#b]?)(-?\\d+)$/);
+      if(!m) return null;
+      const letter = m[1].toUpperCase();
+      const acc = m[2] || '';
+      const oct = parseInt(m[3],10);
+      const root = letter + acc;
+      const pcMap = {
+        C:0, "C#":1, Db:1, D:2, "D#":3, Eb:3, E:4, F:5, "F#":6, Gb:6,
+        G:7, "G#":8, Ab:8, A:9, "A#":10, Bb:10, B:11
+      };
+      const pc = pcMap[root];
+      if(pc===undefined || Number.isNaN(oct)) return null;
+      const midi = (oct+1)*12 + pc;
+      if(midi<0 || midi>127) return null;
+      return midi;
+    }
+    function nameToPcSimple(name){
+      const root = name.replace(/\\d/g,"");
+      const pcMap = {
+        C:0, "C#":1, Db:1, D:2, "D#":3, Eb:3, E:4, F:5, "F#":6, Gb:6,
+        G:7, "G#":8, Ab:8, A:9, "A#":10, Bb:10, B:11
+      };
+      return pcMap[root] ?? 0;
+    }
+    function rotateForInversion(intervals, inversion){
+      const arr = intervals.slice();
+      for(let i=0;i<arr.length && i<inversion;i++){ const x = arr.shift(); arr.push(x+12); }
+      for(let i=1;i<arr.length;i++) if(arr[i] < arr[i-1]) arr[i]+=12;
+      return arr;
+    }
+    function nearestMidiForPcInRange(pc, minMidi, maxMidi, target){
+      if(minMidi>maxMidi) return null;
+      const startOct = Math.floor(target/12);
+      const attempts=[];
+      for(let delta=0; delta<12; delta++){ attempts.push(startOct+delta, startOct-delta); }
+      let best=null;
+      for(const oct of attempts){
+        const m = oct*12+pc;
+        if(m>=minMidi && m<=maxMidi){
+          const d = Math.abs(m-target);
+          if(!best || d<best.dist) best={m,dist:d};
+        }
+      }
+      if(best) return best.m;
+      let m1 = Math.ceil(minMidi/12)*12+pc; if(m1<minMidi) m1+=12;
+      return (m1<=maxMidi)? m1 : null;
+    }
+    function buildChordMidis(rootPc, quality, inversion, minMidi, maxMidi){
+      const base = QUALITIES[quality] ?? QUALITIES["maj"];
+      const ints = rotateForInversion(base, Math.max(0,inversion));
+      const center = Math.floor((minMidi+maxMidi)/2);
+      const rootMidi = nearestMidiForPcInRange((rootPc%12+12)%12, minMidi, maxMidi, center) ?? minMidi;
+      const voices = [];
+      let last = -Infinity;
+      for(const iv of ints){
+        let candidate = Math.floor(rootMidi/12)*12 + ((rootPc + iv)%12+12)%12;
+        while(candidate < last+1) candidate += 12;
+        while(candidate < minMidi) candidate += 12;
+        if(candidate>maxMidi){
+          const shifted = voices.map(v=>v-12).concat(candidate-12);
+          if(shifted.every(v=>v>=minMidi)) return shifted;
+          break;
+        }
+        voices.push(candidate);
+        last = candidate;
+      }
+      return voices.filter(v=>v>=minMidi && v<=maxMidi);
+    }
+
+    // ---------- App state ----------
+    const state = {
+      title: "C Major — Root Position",
+      titleSize: 20,
+      showNames: true,
+      accStyle: "flats",
+      labelSize: 14,
+      markerSize: 16,
+      offset: 30,
+      scale: 0.8,
+      startMidi: 48, // C3
+      keyCount: 37,  // C3..C6
+      selected: {}, // midi -> { fingerL?:string, fingerR?:string }
+      root: "C",
+      quality: "maj",
+      inversion: 0,
+      engine: "osc",
+      playDur: 1.5,
+      volumeDb: -6,
+      arp: false,
+      arpMs: 60,
+    };
+
+    // ---------- DOM refs ----------
+    const elTitle = document.getElementById("title");
+    const elTitleSize = document.getElementById("titleSize");
+    const elTitleSizeVal = document.getElementById("titleSizeVal");
+    const elShowNames = document.getElementById("showNames");
+    const elAccStyle = document.getElementById("accStyle");
+    const elLabelSize = document.getElementById("labelSize");
+    const elLabelSizeVal = document.getElementById("labelSizeVal");
+    const elMarkerSize = document.getElementById("markerSize");
+    const elMarkerSizeVal = document.getElementById("markerSizeVal");
+    const elOffset = document.getElementById("offset");
+    const elOffsetVal = document.getElementById("offsetVal");
+    const elScale = document.getElementById("scale");
+    const elScaleVal = document.getElementById("scaleVal");
+    const elShell = document.getElementById("canvasShell");
+    const elSelList = document.getElementById("selList");
+
+    const elRangePreset = document.getElementById("rangePreset");
+    const elStartNote = document.getElementById("startNote");
+    const elKeyCount = document.getElementById("keyCount");
+
+    const elRoot = document.getElementById("root");
+    const elQuality = document.getElementById("quality");
+    const elInversion = document.getElementById("inversion");
+    const elApplyChord = document.getElementById("applyChord");
+
+    const elEngine = document.getElementById("engine");
+    const elDur = document.getElementById("dur");
+    const elDurVal = document.getElementById("durVal");
+    const elVol = document.getElementById("vol");
+    const elVolVal = document.getElementById("volVal");
+    const elArp = document.getElementById("arp");
+    const elArpMs = document.getElementById("arpMs");
+    const elArpVal = document.getElementById("arpVal");
+    const elPlayChord = document.getElementById("playChord");
+
+    // ---------- Layout ----------
+    function computeLayout(){
+      const keys = [];
+      const whiteXs = {};
+      let whiteIdx = 0;
+      for(let i=0;i<state.keyCount;i++){
+        const midi = state.startMidi+i;
+        const pc = modulo(midi,12);
+        if(WHITE_PCS.has(pc)){
+          const x = whiteIdx*46;
+          whiteXs[midi] = x;
+          keys.push({ midi, isBlack:false, x, y:0, w:46, h:220 });
+          whiteIdx++;
+        }
+      }
+      for(let i=0;i<state.keyCount;i++){
+        const midi = state.startMidi+i;
+        const pc = modulo(midi,12);
+        if(!WHITE_PCS.has(pc)){
+          let prev = midi-1; while(prev>=state.startMidi && whiteXs[prev]===undefined) prev--;
+          const prevX = whiteXs[prev] ?? 0;
+          const x = prevX + (46 - 28/2);
+          keys.push({ midi, isBlack:true, x, y:0, w:28, h:130 });
+        }
+      }
+      const whites = keys.filter(k=>!k.isBlack);
+      const width = whites.length>0 ? Math.max(...whites.map(k=>k.x+k.w)) : state.keyCount*46;
+      keys.sort((a,b)=> Number(a.isBlack)-Number(b.isBlack));
+      return { keys, width, height: 220 };
+    }
+    let layout = computeLayout();
+
+    // ---------- Render pieces ----------
+    function applyScale(){ elShell.style.transform = `scale(${state.scale})`; }
+
+    function removeMidi(m){
+      delete state.selected[m];
+      renderSelectedPanel();
+      renderSVG();
+    }
+
+    function setFinger(m, hand, value){
+      if(!state.selected[m]) state.selected[m] = {};
+      if(hand === "L") state.selected[m].fingerL = value;
+      else if(hand === "R") state.selected[m].fingerR = value;
+      renderSVG();
+    }
+
+    function renderSelectedPanel(){
+      elSelList.innerHTML = "";
+      const mids = Object.keys(state.selected).map(Number).sort((a,b)=>a-b);
+      if(mids.length===0){
+        elSelList.textContent = "None selected.";
+        elSelList.classList.add("small");
+        return;
+      }
+      elSelList.classList.remove("small");
+      for(const m of mids){
+        const row = document.createElement("div");
+        row.className = "selRow";
+        const name = document.createElement("div");
+        name.className = "pill";
+        name.textContent = midiToNoteName(m, state.accStyle);
+        const lh = document.createElement("input");
+        lh.className = "mini";
+        lh.placeholder = "LH";
+        lh.value = state.selected[m]?.fingerL ?? "";
+        lh.addEventListener("input", e=> setFinger(m,"L", e.target.value));
+        const rh = document.createElement("input");
+        rh.className = "mini";
+        rh.placeholder = "RH";
+        rh.value = state.selected[m]?.fingerR ?? "";
+        rh.addEventListener("input", e=> setFinger(m,"R", e.target.value));
+        const x = document.createElement("button");
+        x.className = "xbtn";
+        x.title = "Remove";
+        x.textContent = "×";
+        x.addEventListener("click", ()=> removeMidi(m));
+        row.appendChild(name);
+        row.appendChild(lh);
+        row.appendChild(rh);
+        row.appendChild(x);
+        elSelList.appendChild(row);
+      }
+    }
+
+    function toggleMidi(m){
+      if(state.selected[m]){
+        delete state.selected[m];
+      }else{
+        state.selected[m] = { fingerL:"", fingerR:"" };
+      }
+      renderSelectedPanel();
+      renderSVG();
+    }
+
+    function buildSVG(){
+      const svgNS = "http://www.w3.org/2000/svg";
+      layout = computeLayout();
+      const svgWidth = layout.width + 40;
+
+      const TITLE_Y = Math.max(28, Math.round(state.titleSize * 1.2));
+      const GROUP_TOP = TITLE_Y + 18;
+      const BOTTOM = 20;
+      const svgHeight = GROUP_TOP + layout.height + BOTTOM;
+
+      const svg = document.createElementNS(svgNS, "svg");
+      svg.setAttribute("id", "chord-svg");
+      svg.setAttribute("xmlns", svgNS);
+      svg.setAttribute("width", svgWidth);
+      svg.setAttribute("height", svgHeight);
+      svg.setAttribute("viewBox", `0 0 ${svgWidth} ${svgHeight}`);
+
+      const title = document.createElementNS(svgNS, "text");
+      title.setAttribute("x", String(svgWidth/2));
+      title.setAttribute("y", String(TITLE_Y));
+      title.setAttribute("text-anchor", "middle");
+      title.setAttribute("font-family", "Arial, sans-serif");
+      title.setAttribute("font-weight", "600");
+      title.setAttribute("font-size", String(state.titleSize));
+      title.setAttribute("fill", "#111827");
+      title.textContent = state.title;
+      svg.appendChild(title);
+
+      const g = document.createElementNS(svgNS, "g");
+      g.setAttribute("transform", `translate(20, ${GROUP_TOP})`);
+      svg.appendChild(g);
+
+      const rectPanel = document.createElementNS(svgNS, "rect");
+      rectPanel.setAttribute("data-export-bg", "panel");
+      rectPanel.setAttribute("x", "-10");
+      rectPanel.setAttribute("y", "-10");
+      rectPanel.setAttribute("width", String(layout.width+20));
+      rectPanel.setAttribute("height", String(layout.height+20));
+      rectPanel.setAttribute("fill", "#ffffff");
+      rectPanel.setAttribute("rx", "12");
+      g.appendChild(rectPanel);
+
+      for(const k of layout.keys.filter(k=>!k.isBlack)){
+        const group = document.createElementNS(svgNS, "g");
+        group.setAttribute("cursor", "pointer");
+        group.addEventListener("click", ()=>toggleMidi(k.midi));
+
+        const r = document.createElementNS(svgNS, "rect");
+        r.setAttribute("x", String(k.x)); r.setAttribute("y", "0");
+        r.setAttribute("width", String(k.w)); r.setAttribute("height", String(k.h));
+        r.setAttribute("fill", "#ffffff"); r.setAttribute("stroke", "#222222");
+        group.appendChild(r);
+
+        if(state.selected[k.midi]){
+          const r2 = document.createElementNS(svgNS, "rect");
+          r2.setAttribute("x", String(k.x+2)); r2.setAttribute("y", "2");
+          r2.setAttribute("width", String(k.w-4)); r2.setAttribute("height", String(k.h-4));
+          r2.setAttribute("fill", "#EAEAEA"); r2.setAttribute("stroke", "#99a");
+          group.appendChild(r2);
+        }
+        if(state.showNames){
+          const t = document.createElementNS(svgNS, "text");
+          t.setAttribute("x", String(k.x + k.w/2)); t.setAttribute("y", String(k.h - 50));
+          t.setAttribute("text-anchor", "middle");
+          t.setAttribute("font-size", String(state.labelSize));
+          t.setAttribute("font-family", "Arial, sans-serif");
+          t.setAttribute("fill", "#111827");
+          t.textContent = pcLabel(modulo(k.midi,12), state.accStyle);
+          group.appendChild(t);
+        }
+        g.appendChild(group);
+      }
+
+      for(const k of layout.keys.filter(k=>k.isBlack)){
+        const group = document.createElementNS(svgNS, "g");
+        group.setAttribute("cursor", "pointer");
+        group.addEventListener("click", ()=>toggleMidi(k.midi));
+
+        const r = document.createElementNS(svgNS, "rect");
+        r.setAttribute("x", String(k.x)); r.setAttribute("y", "0");
+        r.setAttribute("width", String(k.w)); r.setAttribute("height", String(k.h));
+        r.setAttribute("fill", "#111111"); r.setAttribute("stroke", "#222222");
+        group.appendChild(r);
+
+        if(state.selected[k.midi]){
+          const r2 = document.createElementNS(svgNS, "rect");
+          r2.setAttribute("x", String(k.x+2)); r2.setAttribute("y", "2");
+          r2.setAttribute("width", String(k.w-4)); r2.setAttribute("height", String(k.h-4));
+          r2.setAttribute("fill", "#2b2b2b"); r2.setAttribute("stroke", "#99a");
+          group.appendChild(r2);
+        }
+        if(state.showNames){
+          const t = document.createElementNS(svgNS, "text");
+          t.setAttribute("x", String(k.x + k.w/2)); t.setAttribute("y", String(k.h - 50));
+          t.setAttribute("text-anchor", "middle");
+          t.setAttribute("font-size", String(state.labelSize));
+          t.setAttribute("font-family", "Arial, sans-serif");
+          t.setAttribute("fill", "#f8fafc");
+          t.textContent = pcLabel(modulo(k.midi,12), state.accStyle);
+          group.appendChild(t);
+        }
+        g.appendChild(group);
+      }
+
+      // Finger markers
+      for(const k of layout.keys){
+        const data = state.selected[k.midi];
+        if(!data) continue;
+        const cx = k.x + k.w/2;
+        const cy = k.h - state.offset;
+        const radius = state.markerSize;
+
+        if((data.fingerR ?? "") !== ""){
+          const cR = document.createElementNS(svgNS, "circle");
+          cR.setAttribute("cx", String(cx));
+          cR.setAttribute("cy", String(cy));
+          cR.setAttribute("r", String(radius));
+          cR.setAttribute("fill", "#6ee7b7");
+          cR.setAttribute("stroke", "#222222");
+          g.appendChild(cR);
+
+          const tR = document.createElementNS(svgNS, "text");
+          tR.setAttribute("x", String(cx));
+          tR.setAttribute("y", String(cy+5));
+          tR.setAttribute("text-anchor", "middle");
+          tR.setAttribute("font-family", "Arial, sans-serif");
+          tR.setAttribute("font-weight", "700");
+          tR.setAttribute("font-size", String(state.labelSize));
+          tR.setAttribute("fill", "#111111");
+          tR.textContent = String(data.fingerR).slice(0,3);
+          g.appendChild(tR);
+        }
+        if((data.fingerL ?? "") !== ""){
+          const cL = document.createElementNS(svgNS, "circle");
+          cL.setAttribute("cx", String(cx));
+          cL.setAttribute("cy", String(cy));
+          cL.setAttribute("r", String(radius));
+          cL.setAttribute("fill", "#fde68a");
+          cL.setAttribute("stroke", "#222222");
+          g.appendChild(cL);
+
+          const tL = document.createElementNS(svgNS, "text");
+          tL.setAttribute("x", String(cx));
+          tL.setAttribute("y", String(cy+5));
+          tL.setAttribute("text-anchor", "middle");
+          tL.setAttribute("font-family", "Arial, sans-serif");
+          tL.setAttribute("font-weight", "700");
+          tL.setAttribute("font-size", String(state.labelSize));
+          tL.setAttribute("fill", "#111111");
+          tL.textContent = String(data.fingerL).slice(0,3);
+          g.appendChild(tL);
+        }
+      }
+
+      return { svg, svgWidth, svgHeight };
+    }
+
+    function renderSVG(){
+      elShell.innerHTML = "";
+      const built = buildSVG();
+      elShell.style.width = built.svgWidth + "px";
+      elShell.style.height = built.svgHeight + "px";
+      elShell.appendChild(built.svg);
+    }
+    function renderAll(){
+      renderSelectedPanel();
+      renderSVG();
+      applyScale();
+    }
+
+    // ---------- Events ----------
+    elTitle.addEventListener("input", () => { state.title = elTitle.value; renderSVG(); });
+    elTitleSize.addEventListener("input", () => { state.titleSize = +elTitleSize.value; elTitleSizeVal.textContent = elTitleSize.value; renderSVG(); });
+    elShowNames.addEventListener("change", () => { state.showNames = elShowNames.value==="1"; renderSVG(); });
+    elAccStyle.addEventListener("change", () => { state.accStyle = elAccStyle.value; renderAll(); });
+    elLabelSize.addEventListener("input", () => { state.labelSize = +elLabelSize.value; elLabelSizeVal.textContent = elLabelSize.value; renderSVG(); });
+    elMarkerSize.addEventListener("input", () => { state.markerSize = +elMarkerSize.value; elMarkerSizeVal.textContent = elMarkerSize.value; renderSVG(); });
+    elOffset.addEventListener("input", () => { state.offset = +elOffset.value; elOffsetVal.textContent = elOffset.value; renderSVG(); });
+    elScale.addEventListener("input", () => { state.scale = (+elScale.value)/100; elScaleVal.textContent = elScale.value; applyScale(); });
+
+    function applyPreset(val){
+      if(val==="37"){ state.startMidi = parseNoteToMidi("C3"); state.keyCount = 37; elStartNote.value="C3"; elKeyCount.value=37; }
+      else if(val==="61"){ state.startMidi = parseNoteToMidi("C2"); state.keyCount = 61; elStartNote.value="C2"; elKeyCount.value=61; }
+      else if(val==="76"){ state.startMidi = parseNoteToMidi("E1"); state.keyCount = 76; elStartNote.value="E1"; elKeyCount.value=76; }
+      else if(val==="88"){ state.startMidi = parseNoteToMidi("A0"); state.keyCount = 88; elStartNote.value="A0"; elKeyCount.value=88; }
+      renderSVG();
+    }
+    document.getElementById("rangePreset").addEventListener("change", (e)=>{
+      const v = e.target.value;
+      if(v!=="custom"){ applyPreset(v); }
+    });
+    document.getElementById("startNote").addEventListener("blur", (e)=>{
+      const m = parseNoteToMidi(e.target.value);
+      if(m!==null){ state.startMidi = m; document.getElementById("rangePreset").value = "custom"; renderSVG(); }
+      else { e.target.value = "C3"; state.startMidi = parseNoteToMidi("C3"); renderSVG(); }
+    });
+    document.getElementById("keyCount").addEventListener("blur", (e)=>{
+      let n = parseInt(e.target.value,10);
+      if(isNaN(n)) n = state.keyCount;
+      n = Math.max(12, Math.min(88, n));
+      state.keyCount = n;
+      e.target.value = n;
+      document.getElementById("rangePreset").value = "custom";
+      renderSVG();
+    });
+
+    document.getElementById("root").addEventListener("change", (e)=>{ state.root = e.target.value; });
+    document.getElementById("quality").addEventListener("change", (e)=>{ state.quality = e.target.value; });
+    document.getElementById("inversion").addEventListener("change", (e)=>{ state.inversion = +e.target.value; });
+    document.getElementById("applyChord").addEventListener("click", ()=>{
+      const pc = nameToPcSimple(state.root) ?? 0;
+      const minMidi = state.startMidi;
+      const maxMidi = state.startMidi + state.keyCount - 1;
+      const midis = buildChordMidis(pc, state.quality, state.inversion, minMidi, maxMidi);
+      state.selected = {};
+      for(const m of midis) state.selected[m] = { fingerL:"", fingerR:"" };
+      state.title = `${state.root} ${state.quality}${state.inversion?` — ${state.inversion} inv.`:''}`.replace('maj ','').replace('min ','m ');
+      elTitle.value = state.title;
+      renderAll();
+    });
+
+    // Playback
+    let audioCtx = null;
+    const SAMPLE_BASE = "https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/acoustic_grand_piano-mp3/";
+    const sampleCache = new Map();
+    function dbToGain(db){ return Math.pow(10, db/20); }
+    function midiToFreq(m){ return 440 * Math.pow(2, (m-69)/12); }
+    function midiToSfName(m){
+      const names = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+      const pc = ((m%12)+12)%12;
+      const oct = Math.floor(m/12)-1;
+      return (names[pc] + oct).replace("#","%23") + ".mp3";
+    }
+    async function getSampleBuffer(name){
+      if(sampleCache.has(name)) return sampleCache.get(name);
+      try{
+        const resp = await fetch(SAMPLE_BASE + name, { mode: "cors" });
+        if(!resp.ok) throw new Error("fetch failed");
+        const arr = await resp.arrayBuffer();
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        const buf = await audioCtx.decodeAudioData(arr.slice(0));
+        sampleCache.set(name, buf);
+        return buf;
+      }catch(e){ return null; }
+    }
+    async function playOne(m, when=0, dur=1.5){
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const t0 = audioCtx.currentTime + when;
+      const t1 = t0 + Math.max(0.1, dur);
+      const vol = dbToGain(state.volumeDb);
+      if(state.engine === "sf2"){
+        const name = midiToSfName(m);
+        const buf = await getSampleBuffer(name);
+        if(buf){
+          const src = audioCtx.createBufferSource();
+          src.buffer = buf;
+          const g = audioCtx.createGain();
+          g.gain.value = vol;
+          src.connect(g).connect(audioCtx.destination);
+          src.start(t0);
+          src.stop(t1);
+          return;
+        }
+      }
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = midiToFreq(m);
+      g.gain.setValueAtTime(0, t0);
+      g.gain.linearRampToValueAtTime(vol, t0+0.01);
+      g.gain.exponentialRampToValueAtTime(Math.max(1e-4, vol*0.001), t1);
+      osc.connect(g).connect(audioCtx.destination);
+      osc.start(t0);
+      osc.stop(t1+0.02);
+    }
+    document.getElementById("engine").addEventListener("change",(e)=>{ state.engine = e.target.value; });
+    document.getElementById("dur").addEventListener("input",(e)=>{ state.playDur = +e.target.value; document.getElementById("durVal").textContent = e.target.value; });
+    document.getElementById("vol").addEventListener("input",(e)=>{ state.volumeDb = +e.target.value; document.getElementById("volVal").textContent = e.target.value; });
+    document.getElementById("arp").addEventListener("change",(e)=>{ state.arp = e.target.value==="1"; });
+    document.getElementById("arpMs").addEventListener("input",(e)=>{ state.arpMs = +e.target.value; document.getElementById("arpVal").textContent = e.target.value; });
+    document.getElementById("playChord").addEventListener("click", async ()=>{
+      const notes = Object.keys(state.selected).map(Number).sort((a,b)=>a-b);
+      if(notes.length===0) return;
+      let idx=0;
+      for(const m of notes){
+        const delay = state.arp ? (idx*state.arpMs/1000) : 0;
+        await playOne(m, delay, state.playDur);
+        idx++;
+      }
+    });
+
+    // ---------- Export ----------
+    document.getElementById("btn-svg").addEventListener("click", () => {
+      const { svg } = buildSVG();
+      const bg = svg.querySelector('[data-export-bg="panel"]');
+      if(bg) bg.setAttribute("fill", "none");
+      const serializer = new XMLSerializer();
+      const src = serializer.serializeToString(svg);
+      const blob = new Blob([src], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = (state.title || "piano-chord") + ".svg";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+    document.getElementById("btn-png").addEventListener("click", async () => {
+      const { svg } = buildSVG();
+      const bg = svg.querySelector('[data-export-bg="panel"]');
+      if(bg) bg.setAttribute("fill", "none");
+      const serializer = new XMLSerializer();
+      const src = serializer.serializeToString(svg);
+      const url = URL.createObjectURL(new Blob([src], { type: "image/svg+xml;charset=utf-8" }));
+      const img = new Image();
+      await new Promise(res => { img.onload = () => res(); img.src = url; });
+
+      const PNG_SCALE = 4;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.floor(img.width * PNG_SCALE);
+      canvas.height = Math.floor(img.height * PNG_SCALE);
+      const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.setTransform(PNG_SCALE, 0, 0, PNG_SCALE, 0, 0);
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(img, 0, 0);
+      URL.revokeObjectURL(url);
+
+      canvas.toBlob((blob) => {
+        if(!blob) return;
+        const a = document.createElement("a");
+        const u = URL.createObjectURL(blob);
+        a.href = u;
+        a.download = (state.title || "piano-chord") + ".png";
+        a.click();
+        URL.revokeObjectURL(u);
+      }, "image/png");
+    });
+
+    // ---------- Init ----------
+    function initFromDOM(){
+      state.root = document.getElementById("root").value;
+      state.quality = document.getElementById("quality").value;
+      state.inversion = +document.getElementById("inversion").value;
+    }
+    function firstRender(){ initFromDOM(); renderAll(); }
+    firstRender();
+  </script>
+</body>
+</html>
